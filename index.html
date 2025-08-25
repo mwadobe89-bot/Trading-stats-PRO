@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Trade Mini Pro">
+  <title>Crypto Trade Mini Pro</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-bg"></div>
+    <div class="hero-content">
+      <div class="brand">
+        <img src="icon-192.png" alt="CT" class="logo" />
+        <div>
+          <h1>Crypto Trade Mini <span class="pro">PRO</span></h1>
+          <p>Delta‑style equity • offline PWA • iOS</p>
+        </div>
+      </div>
+
+      <div class="kpi">
+        <div class="kpi-card">
+          <span class="kpi-label">Equity (USDC)</span>
+          <span class="kpi-val" id="equityUSDC">0.00</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Equity (PLN)</span>
+          <span class="kpi-val" id="equityPLN">0.00</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Zamknięte</span>
+          <span class="kpi-val" id="closed">0</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Win Rate</span>
+          <span class="kpi-val" id="winrate">0%</span>
+        </div>
+      </div>
+
+      <div class="donut-wrap">
+        <canvas id="donut" width="160" height="160" aria-label="Win/Loss"></canvas>
+        <div class="donut-center">
+          <div id="donut-big">0%</div>
+          <div class="muted">Win Rate</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="card bar">
+      <div class="bar-item">
+        <label>Początkowe / bieżące USDC</label>
+        <div class="inline">
+          <input id="equityInput" type="number" step="0.01" min="0" placeholder="np. 792" />
+          <button type="button" id="saveEquity" class="btn primary">Zapisz</button>
+        </div>
+        <small class="muted">To Twoja „kasa główna”. Po każdym zamknięciu trade'a zostanie zaktualizowana o zysk/stratę netto (USDC).</small>
+      </div>
+
+      <div class="bar-item">
+        <label>Kurs USDC→PLN</label>
+        <div class="inline">
+          <input id="fx" type="number" step="0.0001" min="0" value="4.00" />
+          <button type="button" id="refreshFX" class="btn ghost" aria-label="Odśwież kurs">↻</button>
+        </div>
+        <small class="muted">Źródło: CoinGecko (fallback: ER‑API). <span id="fxTime"></span></small>
+      </div>
+    </section>
+
+    <form id="tradeForm" class="card form">
+      <div class="grid">
+        <label>Coin
+          <input id="coin" placeholder="np. BIO" required />
+        </label>
+        <label>Strona
+          <select id="side">
+            <option>Long</option>
+            <option>Short</option>
+          </select>
+        </label>
+        <label>Entry (USDC)
+          <input id="entry" type="number" step="0.0000001" min="0" required />
+        </label>
+        <label>Budżet (USDC)
+          <input id="budget" type="number" step="0.01" min="0" placeholder="np. 200" />
+        </label>
+        <label>Ilość (opcjonalnie)
+          <input id="qty" type="number" step="0.0000001" min="0" placeholder="wyliczy się z budżetu" />
+        </label>
+        <label>SL %
+          <input id="slpct" type="number" step="0.01" min="0" value="0.6" />
+        </label>
+        <label>TP %
+          <input id="tppct" type="number" step="0.01" min="0" value="1.0" />
+        </label>
+        <label>Opłaty % (round-trip)
+          <input id="fees" type="number" step="0.01" min="0" value="0.12" />
+        </label>
+        <label>Exit (USDC)
+          <input id="exit" type="number" step="0.0000001" min="0" placeholder="wpisz gdy zamkniesz" />
+        </label>
+      </div>
+
+      <div class="derived">
+        <div class="pill">SL Price: <strong id="slprice">–</strong></div>
+        <div class="pill">TP Price: <strong id="tpprice">–</strong></div>
+        <div class="pill">Auto data: <strong id="autoDate">—</strong></div>
+      </div>
+
+      <div class="actions">
+        <button type="submit" id="btnAdd" class="btn primary">Dodaj trade</button>
+        <button type="button" id="btnClear" class="btn ghost">Wyczyść</button>
+        <button type="button" id="btnExport" class="btn success">Eksportuj CSV</button>
+      </div>
+    </form>
+
+    <section id="list" class="list"></section>
+  </main>
+
+  <footer class="foot">
+    <small>Brak gwarancji zysków. Edukacyjnie. Dane lokalnie (PWA).</small>
+  </footer>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js');
+    }
+    const $ = id => document.getElementById(id);
+
+    // Elements
+    const coin=$('coin'), side=$('side'), entry=$('entry'), budget=$('budget'), qty=$('qty');
+    const slpct=$('slpct'), tppct=$('tppct'), fees=$('fees'), exit=$('exit'), fx=$('fx');
+    const slprice=$('slprice'), tpprice=$('tpprice'), autoDate=$('autoDate');
+    const form=$('tradeForm'), list=$('list');
+    const equityUSDCEl=$('equityUSDC'), equityPLNEl=$('equityPLN');
+    const closedEl=$('closed'), winrateEl=$('winrate'), donutBig=$('donut-big');
+    const fxTime=$('fxTime');
+
+    // LocalStorage keys
+    const LS_TRADES='trades_pro_v1';
+    const LS_EQUITY='equity_usdc_v1';
+    const LS_FX='fx_pln_v1';
+    const LS_FX_TIME='fx_time_v1';
+
+    // Utils
+    const fmt=(n,d=6)=> (n===null||n===undefined||isNaN(n)) ? '' : Number(n).toFixed(d);
+    const pct=(n)=> (n===null||isNaN(n)) ? '' : Number(n).toFixed(1)+'%';
+    const nowISO=()=> new Date().toISOString();
+    const loadTrades=()=> JSON.parse(localStorage.getItem(LS_TRADES)||'[]');
+    const saveTrades=(arr)=> localStorage.setItem(LS_TRADES, JSON.stringify(arr));
+    const loadEquity=()=> Number(localStorage.getItem(LS_EQUITY)||'0');
+    const saveEquity=(v)=> localStorage.setItem(LS_EQUITY, String(v));
+    const effQty=(e,b,q)=> q>0 ? q : (b>0 && e>0 ? b/e : 0);
+    const feesPct=(user, defv)=> (user>0 ? user/100 : defv/100);
+
+    function calcSLTP(){
+      const e=Number(entry.value), sl=Number(slpct.value)/100, tp=Number(tppct.value)/100, s=side.value;
+      if(e>0){ slprice.textContent = s==='Long'?fmt(e*(1-sl)):fmt(e*(1+sl));
+               tpprice.textContent = s==='Long'?fmt(e*(1+tp)):fmt(e*(1-tp)); }
+      else { slprice.textContent='–'; tpprice.textContent='–'; }
+      autoDate.textContent = new Date().toLocaleString();
+    }
+    [entry,slpct,tppct,side].forEach(x=>x.addEventListener('input',calcSLTP));
+    calcSLTP();
+
+    // FX refresh
+    async function refreshFX(){
+      try{
+        // CoinGecko
+        const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=usd-coin&vs_currencies=pln',{cache:'no-store'});
+        if(r.ok){
+          const j = await r.json();
+          if(j['usd-coin'] && j['usd-coin'].pln){
+            fx.value = Number(j['usd-coin'].pln).toFixed(4);
+            const t = new Date().toLocaleString();
+            fxTime.textContent = '(ostatnia: '+t+')';
+            localStorage.setItem(LS_FX, fx.value);
+            localStorage.setItem(LS_FX_TIME, t);
+            render(); return;
+          }
+        }
+        throw new Error('coingecko-fallback');
+      }catch(e){
+        // ER-API fallback USD->PLN
+        try{
+          const r2 = await fetch('https://open.er-api.com/v6/latest/USD',{cache:'no-store'});
+          const j2 = await r2.json();
+          if(j2 && j2.rates && j2.rates.PLN){
+            fx.value = Number(j2.rates.PLN).toFixed(4);
+            const t = new Date().toLocaleString();
+            fxTime.textContent = '(ostatnia: '+t+')';
+            localStorage.setItem(LS_FX, fx.value);
+            localStorage.setItem(LS_FX_TIME, t);
+            render(); return;
+          }
+        }catch(_){}
+      }
+      // fallback: keep manual
+    }
+    $('refreshFX').addEventListener('click', refreshFX);
+    // Load stored fx
+    const fxStored = localStorage.getItem(LS_FX);
+    if(fxStored){ fx.value = fxStored; }
+    const fxTS = localStorage.getItem(LS_FX_TIME);
+    if(fxTS){ fxTime.textContent='(ostatnia: '+fxTS+')'; }
+
+    // Donut
+    function drawDonut(wins, losses, be){
+      const c=$('donut'), ctx=c.getContext('2d');
+      const total=Math.max(1,wins+losses+be);
+      const data=[{v:wins,c:'#10b981'},{v:losses,c:'#ef4444'},{v:be,c:'#94a3b8'}];
+      ctx.clearRect(0,0,c.width,c.height);
+      const cx=c.width/2, cy=c.height/2, R=70, r=46;
+      ctx.beginPath(); ctx.arc(cx,cy,R,0,Math.PI*2); ctx.strokeStyle='#1f2937'; ctx.lineWidth=R-r; ctx.stroke();
+      let start=-Math.PI/2;
+      data.forEach(seg=>{
+        const ang=(seg.v/total)*Math.PI*2; if(ang<=0) return;
+        ctx.beginPath(); ctx.arc(cx,cy,R,start,start+ang);
+        ctx.strokeStyle=seg.c; ctx.lineCap='round'; ctx.lineWidth=R-r; ctx.stroke();
+        start+=ang;
+      });
+    }
+
+    function rowPnL(t){
+      if(!(t.exit>0)) return {grossUSDC:0, feesUSDC:0, netUSDC:0, netPLN:0, closed:false, win:false, be:false};
+      const q = t.exitQty>0 ? t.exitQty : t.qty;
+      const gross = (t.side==='Long' ? (t.exit - t.entry) : (t.entry - t.exit)) * q;
+      const fees = ((t.entry*q)+(t.exit*q)) * t.fees;
+      const net = gross - fees;
+      const pln = net * Number(fx.value||0);
+      return {grossUSDC:gross, feesUSDC:fees, netUSDC:net, netPLN:pln, closed:true, win: net>1e-9, be: Math.abs(net)<=1e-9};
+    }
+
+    function render(){
+      // Equity cards
+      const eqUSDC = loadEquity();
+      equityUSDCEl.textContent = Number(eqUSDC).toFixed(2);
+      equityPLNEl.textContent = (Number(eqUSDC)*(Number(fx.value)||0)).toFixed(2);
+
+      const arr=loadTrades(); list.innerHTML='';
+      let closed=0,wins=0,losses=0,be=0;
+      arr.forEach((t,i)=>{
+        const r=rowPnL(t);
+        if(r.closed){ closed++; if(r.be) be++; else if(r.win) wins++; else losses++; }
+        const card=document.createElement('div');
+        card.className='card trade';
+        card.innerHTML=`
+          <div class="row1">
+            <span class="coin">${t.coin}</span>
+            <span class="badge ${t.side==='Long'?'long':'short'}">${t.side}</span>
+            <span class="muted">Entry:</span> ${fmt(t.entry)} | <span class="muted">Qty:</span> ${fmt(t.qty)}
+          </div>
+          <div class="row2">
+            <span class="pill soft">SL: <strong>${fmt(t.slprice)}</strong> (${Number(t.slpct).toFixed(2)}%)</span>
+            <span class="pill soft">TP: <strong>${fmt(t.tpprice)}</strong> (${Number(t.tppct).toFixed(2)}%)</span>
+          </div>
+          <div class="row3">
+            <span class="muted">Dodano:</span> ${new Date(t.createdAt).toLocaleString()}
+            <span>Exit: ${t.exit?fmt(t.exit):'—'}</span>
+            <span class="${r.netUSDC>0?'green':(r.netUSDC<0?'red':'muted')}">
+              PnL: ${fmt(r.netUSDC,2)} USDC • ${(r.netPLN).toFixed(2)} PLN
+            </span>
+          </div>
+          <div class="row4">
+            <button data-i="${i}" class="btn ghost edit" type="button">Edytuj</button>
+            <button data-i="${i}" class="btn close" type="button">Zamknij</button>
+            <button data-i="${i}" class="btn danger del" type="button">Usuń</button>
+          </div>
+        `;
+        list.appendChild(card);
+      });
+      closedEl.textContent=String(closed);
+      const wr=closed>0 ? (wins/closed*100) : 0;
+      winrateEl.textContent=wr.toFixed(1)+'%';
+      donutBig.textContent=wr.toFixed(0)+'%';
+      drawDonut(wins,losses,be);
+      attachRowHandlers();
+    }
+
+    function attachRowHandlers(){
+      document.querySelectorAll('button.edit').forEach(b=>b.onclick=()=>{
+        const i=Number(b.dataset.i), t=loadTrades()[i];
+        coin.value=t.coin; side.value=t.side; entry.value=t.entry;
+        budget.value=t.budget||''; qty.value=t.userQty||'';
+        slpct.value=t.slpct; tppct.value=t.tppct; fees.value=(t.fees*100).toFixed(2);
+        exit.value=t.exit||''; calcSLTP(); window.scrollTo({top:0,behavior:'smooth'});
+      });
+      document.querySelectorAll('button.close').forEach(b=>b.onclick=()=>{
+        const i=Number(b.dataset.i); const arr=loadTrades(); const t=arr[i];
+        const val=prompt('Exit price (USDC):', t.exit ? t.exit : '');
+        if(val!==null && !isNaN(Number(val))){
+          t.exit=Number(val);
+          arr[i]=t; saveTrades(arr);
+          // Adjust equity by net PnL on close
+          const r=rowPnL(t);
+          let eq = loadEquity();
+          eq = Number(eq) + Number(r.netUSDC||0);
+          saveEquity(eq);
+          render();
+        }
+      });
+      document.querySelectorAll('button.del').forEach(b=>b.onclick=()=>{
+        const i=Number(b.dataset.i);
+        const arr=loadTrades(); arr.splice(i,1); saveTrades(arr); render();
+      });
+    }
+
+    // Button handlers
+    document.getElementById('btnAdd').addEventListener('click', (e)=>{
+      e.preventDefault();
+      const t={
+        coin: coin.value.trim(),
+        side: side.value,
+        entry: Number(entry.value),
+        budget: Number(budget.value),
+        userQty: Number(qty.value),
+        qty: effQty(Number(entry.value), Number(budget.value), Number(qty.value)),
+        slpct: Number(slpct.value),
+        tppct: Number(tppct.value),
+        slprice: side.value==='Long'? Number(entry.value)*(1-Number(slpct.value)/100) : Number(entry.value)*(1+Number(slpct.value)/100),
+        tpprice: side.value==='Long'? Number(entry.value)*(1+Number(tppct.value)/100) : Number(entry.value)*(1-Number(tppct.value)/100),
+        fees: feesPct(Number(fees.value), 0.12),
+        exit: Number(exit.value)||0,
+        createdAt: nowISO()
+      };
+      const arr=loadTrades(); arr.unshift(t); saveTrades(arr);
+      form.reset(); side.value='Long'; slpct.value='0.6'; tppct.value='1.0'; fees.value='0.12'; calcSLTP();
+      render();
+    });
+
+    document.getElementById('btnClear').addEventListener('click', (e)=>{
+      e.preventDefault();
+      form.reset(); side.value='Long'; slpct.value='0.6'; tppct.value='1.0'; fees.value='0.12'; calcSLTP();
+    });
+
+    document.getElementById('btnExport').addEventListener('click', ()=>{
+      const arr=loadTrades();
+      const head=['createdAt','coin','side','entry','qty','slpct','tppct','slprice','tpprice','exit','fees'];
+      const rows=[head.join(',')];
+      arr.forEach(t=> rows.push([t.createdAt,t.coin,t.side,t.entry,t.qty,t.slpct,t.tppct,t.slprice,t.tpprice,t.exit,t.fees].join(',')));
+      const blob=new Blob([rows.join('\n')],{type:'text/csv'});
+      const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='trades.csv'; a.click(); URL.revokeObjectURL(url);
+    });
+
+    // Equity init/save
+    const equityInput=$('equityInput');
+    $('saveEquity').addEventListener('click', ()=>{
+      const v=Number(equityInput.value||0);
+      saveEquity(v); render();
+    });
+    // If stored equity exists, show it
+    const eqStored=loadEquity(); if(eqStored>0){ equityInput.value=eqStored; }
+
+    // Install hint
+    window.addEventListener('load', ()=>{
+      if(!window.matchMedia('(display-mode: standalone)').matches && !localStorage.getItem('installHintPro')){
+        setTimeout(()=>{ alert('Aby zainstalować na iOS: Udostępnij → „Dodaj do ekranu początkowego”.'); localStorage.setItem('installHintPro','1'); }, 600);
+      }
+      render();
+    });
+  </script>
+</body>
+</html>
